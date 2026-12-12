@@ -1,0 +1,1 @@
+{"id": "bintest", "title": "Binary test", "triggers": ["command:bintest"], "exec": ["./tool"]}
