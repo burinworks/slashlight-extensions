@@ -1,5 +1,5 @@
 {
   "version": "1.0.0",
   "author": "burinworks",
-  "build": { "kind": "swiftpm", "product": "hello-extension" }
+  "build": { "kind": "swiftpm", "product": "hello" }
 }

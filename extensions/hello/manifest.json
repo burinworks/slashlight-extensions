@@ -6,5 +6,5 @@
   "version": "1.0.0",
   "author": "Slashlight",
   "triggers": ["commands", "command:hello"],
-  "exec": ["./hello-extension"]
+  "exec": ["./hello"]
 }
