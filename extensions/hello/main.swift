@@ -10,7 +10,7 @@ final class HelloExtension: Extension {
     override func search(_ query: Query) async throws -> [Section] {
         let name = query.text.replacingOccurrences(of: "hello", with: "").trimmingCharacters(in: .whitespaces)
         guard query.mode == .scoped || "hello".hasPrefix(query.text.prefix(5).lowercased()) else { return [] }
-        let greeting = "Hello, \(name.isEmpty ? "world" : name)!"
+        let greeting = "Hi, \(name.isEmpty ? "world" : name)!"
         let demos = [
             Item(id: "count", title: "Count to 5", subtitle: "Sub-screen with streaming output",
                  icon: .symbol("timer"), primary: Action("Count") { .push(Self.counter()) }),
