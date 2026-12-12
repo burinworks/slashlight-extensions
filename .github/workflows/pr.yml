@@ -1,0 +1,118 @@
+name: PR check
+
+on:
+  pull_request:
+    branches: [main]
+
+concurrency:
+  group: pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  SLASHLIGHT_TOOLS_SHA: ceb7f95ec5652b9d05d1472a7e1bb3cce0148d04
+
+jobs:
+  check:
+    name: Check extensions
+    runs-on: macos-26
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: burinworks/slashlight
+          ref: ${{ env.SLASHLIGHT_TOOLS_SHA }}
+          path: _tools/slashlight
+          persist-credentials: false
+
+      - name: Toolchain and slashlight-catalog
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          swift build -c release --product slashlight-catalog --package-path _tools/slashlight
+          echo "$PWD/_tools/slashlight/.build/release" >> "$GITHUB_PATH"
+
+      - name: Lint, diff, build, pack, validate
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -uo pipefail
+          out="$RUNNER_TEMP/comment"
+          mkdir -p "$out"
+          echo "$PR_NUMBER" > "$out/number"
+          body="$out/body.md"
+          echo "## Catalog check" > "$body"
+          changed=$(git diff --name-only "$BASE_SHA"...HEAD)
+          ids=$(printf '%s\n' "$changed" | awk -F/ '$1 == "extensions" && NF > 2 { print $2 }' | sort -u)
+          outside=$(printf '%s\n' "$changed" | grep -v '^extensions/' | grep -v '^$' || true)
+          failed=0
+          if [ -n "$ids" ] && [ -n "$outside" ]; then
+            echo "::error::Change extensions and other files in separate PRs"
+            printf '\n❌ This PR changes extensions and other files together. Split it.\n' >> "$body"
+            failed=1
+          fi
+          if [ "$(printf '%s\n' "$ids" | grep -c .)" -gt 1 ]; then
+            echo "::error::One extension per PR"
+            printf '\n❌ One extension per PR.\n' >> "$body"
+            failed=1
+          fi
+          if [ -z "$ids" ]; then
+            printf '\nNo extension changes.\n' >> "$body"
+          fi
+          for id in $ids; do
+            if ! printf '%s' "$id" | grep -Eq '^[a-z0-9][a-z0-9._-]{0,63}$'; then
+              echo "::error::Extension folder names use lowercase letters, digits, - _ and ."
+              printf '\n❌ A folder name under extensions/ uses characters that aren'"'"'t allowed.\n' >> "$body"
+              failed=1
+              continue
+            fi
+            dir="extensions/$id"
+            if [ ! -d "$dir" ]; then
+              printf '\n### %s\n\nRemoved.\n' "$id" >> "$body"
+              continue
+            fi
+            if ! slashlight-catalog lint "$dir"; then
+              printf '\n### %s\n\n❌ Lint failed: see the check log.\n' "$id" >> "$body"
+              failed=1
+              continue
+            fi
+            old="-"
+            if git cat-file -e "$BASE_SHA:$dir" 2>/dev/null; then
+              mkdir -p "$RUNNER_TEMP/old"
+              git archive "$BASE_SHA" "$dir" | tar -x -C "$RUNNER_TEMP/old"
+              old="$RUNNER_TEMP/old/$dir"
+            fi
+            printf '\n' >> "$body"
+            if ! slashlight-catalog diff "$old" "$dir" >> "$body"; then failed=1; fi
+            if ! built=$(slashlight-catalog build "$dir" "$RUNNER_TEMP/built"); then
+              printf '\n❌ Build failed: see the check log.\n' >> "$body"
+              failed=1
+              continue
+            fi
+            if ! packed=$(slashlight-catalog pack "$built" "$RUNNER_TEMP/$id.zip"); then failed=1; continue; fi
+            if ! slashlight-catalog validate "$RUNNER_TEMP/$id.zip"; then
+              printf '\n❌ The built zip fails validation: see the check log.\n' >> "$body"
+              failed=1
+              continue
+            fi
+            sha=$(printf '%s\n' "$packed" | awk '$1 == "sha256" { print $2 }')
+            size=$(printf '%s\n' "$packed" | awk '$1 == "size" { print $2 }')
+            printf '\n**Artifact** sha256 `%s`, %s bytes\n' "$sha" "$size" >> "$body"
+          done
+          cat "$body"
+          exit "$failed"
+
+      - name: Keep the comment for pr-comment.yml
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-comment
+          path: ${{ runner.temp }}/comment
+          retention-days: 3

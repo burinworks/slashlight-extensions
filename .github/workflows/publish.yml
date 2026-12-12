@@ -1,0 +1,143 @@
+name: Publish
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+concurrency:
+  group: publish
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  SLASHLIGHT_TOOLS_SHA: ceb7f95ec5652b9d05d1472a7e1bb3cce0148d04
+  CATALOG_PUBLIC_KEY: igymHDIIiKnKtFdMuEabdb1Y+b0e8SsMnI/sRuzjNbA=
+  ARTIFACTS_BASE: https://github.com/burinworks/slashlight-extensions/releases/download
+
+jobs:
+  build:
+    name: Build new versions
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: burinworks/slashlight
+          ref: ${{ env.SLASHLIGHT_TOOLS_SHA }}
+          path: _tools/slashlight
+          persist-credentials: false
+
+      - name: Toolchain and slashlight-catalog
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          swift build -c release --product slashlight-catalog --package-path _tools/slashlight
+          echo "$PWD/_tools/slashlight/.build/release" >> "$GITHUB_PATH"
+
+      - name: Build every version that has no release yet
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/dist"
+          for dir in extensions/*/; do
+            [ -d "$dir" ] || continue
+            dir="${dir%/}"
+            id="$(basename "$dir")"
+            slashlight-catalog lint "$dir"
+            version=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$dir/catalog.json")
+            if gh release view "$id-v$version" --repo "$REPO" > /dev/null 2>&1; then
+              echo "$id $version: already released"
+              continue
+            fi
+            built=$(slashlight-catalog build "$dir" "$RUNNER_TEMP/built")
+            slashlight-catalog pack "$built" "$RUNNER_TEMP/dist/$id.zip"
+            slashlight-catalog validate "$RUNNER_TEMP/dist/$id.zip"
+          done
+          ls -la "$RUNNER_TEMP/dist"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: ${{ runner.temp }}/dist
+          if-no-files-found: ignore
+          retention-days: 7
+
+  publish:
+    name: Release, sign and deploy
+    needs: build
+    runs-on: macos-26
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: burinworks/slashlight
+          ref: ${{ env.SLASHLIGHT_TOOLS_SHA }}
+          path: _tools/slashlight
+          persist-credentials: false
+
+      - name: Toolchain and slashlight-catalog
+        run: |
+          sudo xcode-select -s "$(ls -d /Applications/Xcode*.app | sort -V | tail -1)"
+          swift build -c release --product slashlight-catalog --package-path _tools/slashlight
+          echo "$PWD/_tools/slashlight/.build/release" >> "$GITHUB_PATH"
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true
+        with:
+          name: dist
+          path: dist
+
+      - name: Release new zips, fetch released ones
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          for dir in extensions/*/; do
+            [ -d "$dir" ] || continue
+            dir="${dir%/}"
+            id="$(basename "$dir")"
+            version=$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["version"])' "$dir/catalog.json")
+            tag="$id-v$version"
+            if [ -f "dist/$id.zip" ]; then
+              gh release create "$tag" "dist/$id.zip" --repo "$REPO" --target "$GITHUB_SHA"                 --title "$id $version" --notes "Built by CI from extensions/$id at $GITHUB_SHA."
+            else
+              gh release download "$tag" --repo "$REPO" --pattern "$id.zip" --dir dist
+            fi
+          done
+
+      - name: Sign the index
+        env:
+          CATALOG_SIGNING_KEY: ${{ secrets.CATALOG_SIGNING_KEY }}
+        run: |
+          set -euo pipefail
+          mkdir -p site
+          slashlight-catalog index extensions "$GITHUB_SHA" "$ARTIFACTS_BASE" dist site
+          slashlight-catalog verify site/index.json site/index.json.sig "$CATALOG_PUBLIC_KEY"
+
+      - uses: actions/upload-pages-artifact@fc324d3547104276b827a68afc52ff2a11cc49c9 # v5.0.0
+        with:
+          path: site
+
+      - id: deploy
+        uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
