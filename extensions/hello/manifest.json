@@ -1,0 +1,10 @@
+{
+  "id": "hello",
+  "title": "Hello",
+  "subtitle": "Example extension: greetings, a streaming counter and a grid",
+  "icon": "sf:hand.wave",
+  "version": "1.0.0",
+  "author": "Slashlight",
+  "triggers": ["commands", "command:hello"],
+  "exec": ["./hello-extension"]
+}
