@@ -13,7 +13,7 @@ permissions:
   contents: read
 
 env:
-  SLASHLIGHT_TOOLS_SHA: ceb7f95ec5652b9d05d1472a7e1bb3cce0148d04
+  SLASHLIGHT_TOOLS_SHA: 6d712d5b0fc599d9788e80dc8bfa9abd4a19247e
   CATALOG_PUBLIC_KEY: igymHDIIiKnKtFdMuEabdb1Y+b0e8SsMnI/sRuzjNbA=
   ARTIFACTS_BASE: https://github.com/burinworks/slashlight-extensions/releases/download
 
