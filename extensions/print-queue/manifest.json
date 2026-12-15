@@ -1,0 +1,23 @@
+{
+  "id": "print-queue",
+  "title": "Print Queue",
+  "subtitle": "3D-print queue with the fewest filament swaps",
+  "icon": "sf:printer",
+  "version": "1.0.0",
+  "author": "cann1neof",
+  "triggers": ["commands", "command:print-queue", "command:prints", "command:3d"],
+  "exec": ["/usr/bin/env", "node", "--use-env-proxy", "extension/main.ts"],
+  "permissions": {
+    "network": ["api.bambulab.com"],
+    "files": { "read": [], "write": [] },
+    "defaultSearch": false,
+    "background": false,
+    "subprocesses": true,
+    "open": true
+  },
+  "why": {
+    "network": "Reads a model's name, print time and filaments from MakerWorld when you add a link.",
+    "subprocesses": "Runs macOS's `open` for \"Open on MakerWorld\". It starts nothing else.",
+    "open": "Opens the MakerWorld page of a queued print in your browser."
+  }
+}
