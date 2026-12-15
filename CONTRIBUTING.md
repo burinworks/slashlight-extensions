@@ -7,7 +7,7 @@ Open a PR that adds one folder, `extensions/<id>/`. A maintainer reviews every l
 ```
 extensions/<id>/
   manifest.json   the Slashlight manifest; its "id" must equal the folder name
-  catalog.json    {"version": "1.0.0", "author": "you", "build": {...}}
+  catalog.json    {"version": "1.0.0", "author": "you", "owners": ["your-github-login"], "build": {...}}
   ...source
 ```
 
@@ -44,6 +44,7 @@ Copy `/tmp/out/<id>` into `~/Library/Application Support/Slashlight/Extensions/`
   - telemetry or analytics
   - `network: "any"` without a strong reason
   - line breaks, invisible or direction-changing characters in titles and descriptions
-- **Ownership:** you'll be added to `CODEOWNERS` for your folder, so changes by others need your review too. The maintainer approves every merge.
+- **Owners:** `owners` in `catalog.json` lists the GitHub logins that may change the extension (1 to 10). A new extension must list the PR author. After that, only a PR opened by someone already in `owners` on `main`, or by a maintainer, can change, rename or remove the folder. That includes editing `owners` itself, so to add a co-owner or hand the extension over, an owner opens that PR. The `Owners` check enforces this. An extension with no `owners` can only be changed by a maintainer.
+- **The maintainer approves every merge**, owners' updates included.
 
-What happens next: CI builds the extension, posts the permission list, SHA-256 and size on the PR, and after the merge publishes it to `/store`.
+What happens next: the `Owners` check confirms who may change the folder, CI builds the extension, posts the permission list, SHA-256 and size on the PR, and after the merge publishes it to `/store`.

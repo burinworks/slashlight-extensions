@@ -1,0 +1,89 @@
+# Runs main's copy of this file (pull_request_target), so a PR can't change the
+# check it is judged by. It reads files through the API and runs no PR code.
+name: Owners
+
+on:
+  pull_request_target:
+    branches: [main]
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: owners-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  owners:
+    name: Owners
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Only an extension's owners or a maintainer change it
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          AUTHOR: ${{ github.event.pull_request.user.login }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          MAINTAINERS: cann1neof
+        run: |
+          set -uo pipefail
+          lower() { tr '[:upper:]' '[:lower:]'; }
+          author=$(printf '%s' "$AUTHOR" | lower)
+          maintainer=0
+          for m in $MAINTAINERS; do [ "$(printf '%s' "$m" | lower)" = "$author" ] && maintainer=1; done
+
+          # catalog.json of extension $2 at ref $1 into file $3; fails when it isn't there.
+          fetch() {
+            gh api -H 'Accept: application/vnd.github.raw' \
+              "repos/$REPO/contents/extensions/$2/catalog.json?ref=$1" > "$3" 2>/dev/null
+          }
+          owners() { jq -r '(.owners // []) | if type == "array" then .[] else empty end | strings' "$1" | lower; }
+          # No "owners" means only a maintainer can change the extension.
+          valid='(has("owners") | not) or (.owners | type == "array" and length > 0 and length <= 10
+                  and all(.[]; type == "string" and test("^[A-Za-z0-9]([A-Za-z0-9-]{0,38})$")))'
+
+          ids=$(gh api --paginate "repos/$REPO/pulls/$PR/files" \
+                  --jq '.[] | .filename, (.previous_filename // empty)' \
+                | awk -F/ '$1 == "extensions" && NF > 2 { print $2 }' | sort -u)
+
+          failed=0
+          fail() { echo "::error::$1"; printf -- '- ❌ %s\n' "$1" >> "$GITHUB_STEP_SUMMARY"; failed=1; }
+          echo "## Owners" >> "$GITHUB_STEP_SUMMARY"
+          [ -z "$ids" ] && echo "No extension changes." >> "$GITHUB_STEP_SUMMARY"
+
+          for id in $ids; do
+            base="$RUNNER_TEMP/base.json"; head="$RUNNER_TEMP/head.json"
+            existed=0; fetch main "$id" "$base" && existed=1
+            present=0; fetch "$HEAD_SHA" "$id" "$head" && present=1
+
+            if [ "$present" = 1 ] && ! jq -e "$valid" "$head" > /dev/null 2>&1; then
+              fail "$id: \"owners\" in catalog.json must be a list of 1 to 10 GitHub logins, for example [\"$AUTHOR\"]."
+              continue
+            fi
+            if [ "$maintainer" = 1 ]; then
+              printf -- '- ✅ %s: changed by a maintainer\n' "$id" >> "$GITHUB_STEP_SUMMARY"
+              continue
+            fi
+
+            if [ "$existed" = 1 ]; then
+              list=$(owners "$base")
+              if [ -z "$list" ]; then
+                fail "$id has no owners on main, so only a maintainer can change it."
+              elif ! printf '%s\n' "$list" | grep -qxF "$author"; then
+                fail "Only $id's owners ($(printf '%s' "$list" | paste -sd, - | sed 's/,/, /g')) or a maintainer can change it. Ask an owner to open this PR, or to add you to \"owners\" first."
+              else
+                printf -- '- ✅ %s: @%s is an owner\n' "$id" "$AUTHOR" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            elif [ "$present" = 1 ]; then
+              if owners "$head" | grep -qxF "$author"; then
+                printf -- '- ✅ %s: new, owned by @%s\n' "$id" "$AUTHOR" >> "$GITHUB_STEP_SUMMARY"
+              else
+                fail "$id is new: add yourself to \"owners\" in its catalog.json, for example [\"$AUTHOR\"]."
+              fi
+            fi
+          done
+          exit "$failed"
